@@ -1,0 +1,4 @@
+gspread>=6.0
+google-auth>=2.20
+requests>=2.31
+yt-dlp>=2024.12.0
