@@ -6,17 +6,19 @@ plus one line per source to crawl_log. AI labelling happens later, in a separate
 Sources
   YouTube : YouTube Data API v3 (free key)  -> posts, numbers, top comments
   TikTok  : yt-dlp (best effort; TikTok sometimes blocks cloud servers) -> posts, numbers
-  Facebook: not crawled here (needs a signed-in browser). Logged as "skipped".
+  Facebook: Apify (free plan credit): apify/facebook-posts-scraper for posts + numbers (incl. video views),
+            dami_studio/facebook-comments-scraper for top comments. If Apify fails or credit runs out,
+            the source is logged as "failed" and the AI step falls back to the signed-in browser.
 
-Env: GOOGLE_SERVICE_ACCOUNT_JSON (secret), YT_API_KEY (secret), SHEET_ID, optional WEEK=YYYY-MM-DD (a Monday).
+Env: GOOGLE_SERVICE_ACCOUNT_JSON, YT_API_KEY, APIFY_TOKEN (secrets), SHEET_ID, optional WEEK=YYYY-MM-DD (a Monday).
 """
 import json, os, sys, datetime as dt, traceback
 import requests
 
 VN = dt.timezone(dt.timedelta(hours=7))
 CHANNELS = {
-    "AOV":  {"youtube": "@GarenaLienQuanMobileVN", "tiktok": "lienquanmobile_garena"},
-    "MLBB": {"youtube": "@MobileLegendsBangBangVN", "tiktok": "mobilelegendsvn_funtap"},
+    "AOV":  {"youtube": "@GarenaLienQuanMobileVN", "tiktok": "lienquanmobile_garena", "facebook": "https://www.facebook.com/LienquanMobile"},
+    "MLBB": {"youtube": "@MobileLegendsBangBangVN", "tiktok": "mobilelegendsvn_funtap", "facebook": "https://www.facebook.com/MobileLegendsGameVN"},
 }
 RAW_COLS = ["week", "brand", "platform", "post_id", "url", "published_date", "format", "format_group", "is_video", "caption",
             "views", "reactions_likes", "comments", "shares", "saves", "engagement", "collected_at", "collector"]
@@ -164,6 +166,91 @@ def crawl_tiktok(brand, handle, start, end, now_iso):
     return rows
 
 
+# ---------------- Facebook (Apify, free plan credit) ----------------
+APIFY = "https://api.apify.com/v2/"
+FB_POSTS_ACTOR = "apify~facebook-posts-scraper"            # $0.005/post on the free plan, no date-filter add-on used
+FB_COMMENTS_ACTOR = "dami_studio~facebook-comments-scraper"  # $0.00025/comment
+FB_POSTS_LIMIT = 70          # newest posts read per page; a week is usually 35-50
+FB_COMMENT_POSTS = 5         # per brand: posts with the most comments
+FB_COMMENTS_PER_POST = 50
+
+
+def apify_run(actor, run_input, token, max_wait=900):
+    """Start an Apify actor, wait for it, return its dataset items. Raises on failure (incl. no credit)."""
+    import time
+    r = requests.post(f"{APIFY}acts/{actor}/runs", params={"token": token, "waitForFinish": 60}, json=run_input, timeout=90)
+    if r.status_code in (402, 403):
+        raise RuntimeError(f"Apify refused the run ({r.status_code}): {r.text[:200]}")
+    r.raise_for_status()
+    run = r.json()["data"]
+    waited = 0
+    while run["status"] in ("READY", "RUNNING") and waited < max_wait:
+        time.sleep(15); waited += 15
+        run = requests.get(f"{APIFY}actor-runs/{run['id']}", params={"token": token}, timeout=30).json()["data"]
+    if run["status"] != "SUCCEEDED":
+        raise RuntimeError(f"Apify run {run['id']} ended {run['status']}: {run.get('statusMessage', '')[:200]}")
+    items = requests.get(f"{APIFY}datasets/{run['defaultDatasetId']}/items", params={"token": token, "clean": "true", "format": "json"}, timeout=60)
+    items.raise_for_status()
+    return items.json()
+
+
+def fb_format(it):
+    url = it.get("url") or ""
+    if "/reel/" in url:
+        return "Reel"
+    if it.get("liveViewerCount"):
+        return "Live"
+    if it.get("isVideo") or any((m or {}).get("__typename") == "Video" for m in it.get("media") or []):
+        return "Video"
+    return "Photo"
+
+
+def fb_rows(items, brand, start, end, now_iso):
+    rows, oldest = [], None
+    for it in items:
+        ts = it.get("timestamp")
+        if not ts or not it.get("postId"):
+            continue
+        t = dt.datetime.fromtimestamp(ts, VN)
+        oldest = t if oldest is None or t < oldest else oldest
+        if not (start <= t < end):
+            continue
+        rows.append(make_row(brand=brand, platform="Facebook", post_id=str(it["postId"]), url=it.get("url") or "",
+                             published_date=t.date().isoformat(), format=fb_format(it), caption=(it.get("text") or "")[:1000],
+                             views=it.get("viewsCount"), reactions_likes=it.get("likes"), comments=it.get("comments"),
+                             shares=it.get("shares"), collected_at=now_iso, collector="gh-actions-apify"))
+    complete = oldest is not None and oldest < start
+    return rows, complete
+
+
+def crawl_facebook(brand, page_url, token, start, end, now_iso):
+    items = apify_run(FB_POSTS_ACTOR, {"startUrls": [{"url": page_url}], "resultsLimit": FB_POSTS_LIMIT}, token)
+    if not items:
+        raise RuntimeError("Apify returned no Facebook posts")
+    rows, complete = fb_rows(items, brand, start, end, now_iso)
+    return rows, complete
+
+
+def crawl_facebook_comments(rows, token, week, now_iso):
+    top = sorted([r for r in rows if r["comments"] not in ("", 0) and r["url"]], key=lambda r: -int(r["comments"]))[:FB_COMMENT_POSTS]
+    if not top:
+        return []
+    by_url = {r["url"]: r for r in top}
+    items = apify_run(FB_COMMENTS_ACTOR, {"startUrls": [{"url": u} for u in by_url], "resultsLimit": FB_COMMENTS_PER_POST,
+                                          "viewOption": "RANKED_UNFILTERED"}, token)
+    out = []
+    for c in items:
+        if c.get("ok") is False or c.get("recordType") == "diagnostic":
+            continue
+        src = by_url.get(c.get("inputUrl")) or next((r for r in top if str(r["post_id"]) == str(c.get("postId"))), None)
+        if not src:
+            continue
+        out.append({"week": week, "platform": "Facebook", "post_id": src["post_id"], "comment_id": str(c.get("commentId") or c.get("id") or ""),
+                    "published_at": c.get("date") or "", "likes": int(c.get("likesCount") or 0), "text": (c.get("text") or "")[:2000],
+                    "collected_at": now_iso, "collector": "gh-actions-apify"})
+    return out
+
+
 # ---------------- Google Sheet ----------------
 def open_sheet():
     import gspread
@@ -192,6 +279,7 @@ def main():
     start, end = week_bounds(week_monday)
     now_iso = dt.datetime.now(VN).replace(microsecond=0).isoformat()
     key = os.environ.get("YT_API_KEY", "")
+    apify = os.environ.get("APIFY_TOKEN", "")
     book = open_sheet()
     ws_posts, ws_comments, ws_log = tab(book, "raw_posts", RAW_COLS), tab(book, "raw_comments", COMMENT_COLS), tab(book, "crawl_log", LOG_COLS)
     existing = {(r[2], r[3]) for r in ws_posts.get_all_values()[1:] if len(r) > 3}
@@ -213,7 +301,23 @@ def main():
             except Exception as e:  # keep going: one source failing must not stop the others
                 traceback.print_exc()
                 log.append([now_iso, week, brand, platform, 0, "failed", str(e)[:300]])
-        log.append([now_iso, week, brand, "Facebook", 0, "skipped", "Facebook needs a signed-in browser; filled by the AI step or by hand."])
+        try:
+            if not apify:
+                raise RuntimeError("APIFY_TOKEN is not set")
+            fb, complete = crawl_facebook(brand, ch["facebook"], apify, start, end, now_iso)
+            fb_new = [r for r in fb if ("Facebook", r["post_id"]) not in existing]
+            for r in fb_new:
+                r["week"] = week
+            new_rows += fb_new
+            note = "" if complete else f"read the newest {FB_POSTS_LIMIT} posts only; older posts of the week may be missing"
+            try:
+                new_comments += crawl_facebook_comments(fb, apify, week, now_iso) if fb_new else []
+            except Exception as e:
+                note = (note + "; " if note else "") + f"comments failed: {str(e)[:150]}"
+            log.append([now_iso, week, brand, "Facebook", len(fb_new), "ok" if complete else "partial", note])
+        except Exception as e:
+            traceback.print_exc()
+            log.append([now_iso, week, brand, "Facebook", 0, "failed", f"{str(e)[:250]} -> fill via the signed-in browser"])
 
     if new_rows:
         ws_posts.append_rows([[r[c] for c in RAW_COLS] for r in new_rows], value_input_option="RAW")
