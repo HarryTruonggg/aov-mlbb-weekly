@@ -12,14 +12,24 @@ on:
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python crawl.py
+      - name: Crawl posts and comments
+        run: python crawl.py
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          SHEET_ID: 1c2rasPsUNVIbbAxM7sWIc0XJnJhbTVx2ezY7NOwgozA
+          WEEK: ${{ github.event.inputs.week }}
+      - name: Followers snapshot
+        if: ${{ !cancelled() }}
+        run: python followers.py
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
