@@ -12,7 +12,7 @@ Sources
 
 Env: GOOGLE_SERVICE_ACCOUNT_JSON, YT_API_KEY, APIFY_TOKEN (secrets), SHEET_ID, optional WEEK=YYYY-MM-DD (a Monday).
 """
-import json, os, sys, datetime as dt, traceback
+import json, os, sys, statistics, datetime as dt, traceback
 import requests
 
 VN = dt.timezone(dt.timedelta(hours=7))
@@ -173,6 +173,8 @@ FB_COMMENTS_ACTOR = "dami_studio~facebook-comments-scraper"  # $0.00025/comment
 FB_POSTS_LIMIT = 70          # newest posts read per page; a week is usually 35-50
 FB_COMMENT_POSTS = 5         # per brand: posts with the most comments
 FB_COMMENTS_PER_POST = 50
+FB_LOW_SHARE = 0.8           # fewer posts than 80% of the usual week -> log "partial" so the AI step spot-checks
+FB_USUAL_WEEKS = 4           # usual week = median of the last 4 weeks already in raw_posts
 
 
 def apify_run(actor, run_input, token, max_wait=900):
@@ -231,6 +233,32 @@ def crawl_facebook(brand, page_url, token, start, end, now_iso):
     return rows, complete
 
 
+def fb_usual_count(all_rows, brand, week):
+    """Median number of Facebook posts per week for this brand over the last weeks already in raw_posts."""
+    counts = {}
+    for r in all_rows:
+        if len(r) > 2 and r[1] == brand and r[2] == "Facebook":
+            w = r[0].lstrip("'")
+            if w and w < week:
+                counts[w] = counts.get(w, 0) + 1
+    last = [counts[w] for w in sorted(counts)[-FB_USUAL_WEEKS:]]
+    return statistics.median(last) if last else None
+
+
+def fb_coverage_note(rows, brand, week, start, all_rows):
+    """Apify's posts scraper can silently skip posts (seen with posts carrying Meta's "AI content" label).
+    Compare the week's post count with the usual week and list days with no post read.
+    Returns "" when the count looks normal, else a note for crawl_log."""
+    usual = fb_usual_count(all_rows, brand, week)
+    if not usual or len(rows) >= FB_LOW_SHARE * usual:
+        return ""
+    days = {r["published_date"] for r in rows}
+    empty = [(start + dt.timedelta(days=i)).date().isoformat() for i in range(7)]
+    empty = [d for d in empty if d not in days]
+    note = f"{len(rows)} posts read vs usual {usual:g}; spot-check the page for missing posts (e.g. Meta 'AI content' label)"
+    return note + (f"; no posts read on {', '.join(empty)}" if empty else "")
+
+
 def crawl_facebook_comments(rows, token, week, now_iso):
     top = sorted([r for r in rows if r["comments"] not in ("", 0) and r["url"]], key=lambda r: -int(r["comments"]))[:FB_COMMENT_POSTS]
     if not top:
@@ -282,7 +310,8 @@ def main():
     apify = os.environ.get("APIFY_TOKEN", "")
     book = open_sheet()
     ws_posts, ws_comments, ws_log = tab(book, "raw_posts", RAW_COLS), tab(book, "raw_comments", COMMENT_COLS), tab(book, "crawl_log", LOG_COLS)
-    existing = {(r[2], r[3]) for r in ws_posts.get_all_values()[1:] if len(r) > 3}
+    all_posts = ws_posts.get_all_values()[1:]
+    existing = {(r[2], r[3]) for r in all_posts if len(r) > 3}
     log, new_rows, new_comments = [], [], []
 
     for brand, ch in CHANNELS.items():
@@ -310,6 +339,10 @@ def main():
                 r["week"] = week
             new_rows += fb_new
             note = "" if complete else f"read the newest {FB_POSTS_LIMIT} posts only; older posts of the week may be missing"
+            low = fb_coverage_note(fb, brand, week, start, all_posts)
+            if low:
+                complete = False
+                note = (note + "; " if note else "") + low
             try:
                 new_comments += crawl_facebook_comments(fb, apify, week, now_iso) if fb_new else []
             except Exception as e:
