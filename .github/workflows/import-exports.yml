@@ -1,0 +1,30 @@
+name: Import crawler exports (Drive -> Sheet)
+
+on:
+  schedule:
+    - cron: "30 23 * * 0"   # Monday 06:30 Vietnam time, before the weekly crawl
+    - cron: "45 1 * * 1"    # Monday 08:45 Vietnam time, picks up files dropped later, before the 09:00 review
+  workflow_dispatch:
+    inputs:
+      include_current_week:
+        description: "Also import posts of the week still running (1 = yes)"
+        required: false
+        default: "0"
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install gspread google-auth requests openpyxl
+      - run: python "$(git ls-files "*import_exports.py" | head -1)"   # works whether the scripts sit at the repo root or in crawler/
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHEET_ID: 1c2rasPsUNVIbbAxM7sWIc0XJnJhbTVx2ezY7NOwgozA
+          DRIVE_INBOX_ID: 1RbSWI9l_Z__f5lXgHI2s4VqV3Ggm1gNR
+          DRIVE_DONE_ID: 1ZOawBRZemQfBrTOJgsy_m4GsLtPOe11A
+          INCLUDE_CURRENT_WEEK: ${{ github.event.inputs.include_current_week }}
