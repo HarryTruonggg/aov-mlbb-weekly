@@ -22,6 +22,12 @@ DRIVE = "https://www.googleapis.com/drive/v3/files"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def sig(platform, published_date, caption):
+    """Same post seen by two tools with different ids: platform + date + first words of the caption."""
+    words = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (caption or "").lower())).strip()[:60]
+    return f"{platform}|{published_date}|{words}"
+
+
 def creds():
     from google.oauth2.service_account import Credentials
     return Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]),
@@ -79,6 +85,7 @@ def main():
     existing = ws_posts.get_all_values()[1:]
     by_url = {key_of(r[4]): (r[3], r[0]) for r in existing if len(r) > 4 and r[4]}
     by_id = {(r[2], r[3]) for r in existing if len(r) > 3}
+    by_sig = {sig(r[2], r[5], r[9]): r[3] for r in existing if len(r) > 9 and r[9]}
     seen_comments = {r[3] for r in ws_comments.get_all_values()[1:] if len(r) > 3}
 
     now = dt.datetime.now(VN)
@@ -100,13 +107,16 @@ def main():
                     skipped_current += 1
                     continue
                 k = key_of(p["url"])
-                if k in by_url or (p["platform"], p["post_id"]) in by_id:
-                    id_map[p["post_id"]] = by_url.get(k, (p["post_id"],))[0]
+                ps = sig(p["platform"], p["published_date"], p["caption"]) if p["caption"] else None
+                if k in by_url or (p["platform"], p["post_id"]) in by_id or (ps and ps in by_sig):
+                    id_map[p["post_id"]] = by_url[k][0] if k in by_url else (by_sig.get(ps) or p["post_id"])
                     continue
                 if p["platform"] == "YouTube" and yt_is_short(p["post_id"]):
                     p.update(format="Short", format_group="Reels/Shorts", url=f"https://www.youtube.com/shorts/{p['post_id']}")
                 new_posts.append(p); added += 1; weeks.add(p["week"])
                 by_url[k] = (p["post_id"], p["week"]); by_id.add((p["platform"], p["post_id"]))
+                if ps:
+                    by_sig[ps] = p["post_id"]
                 id_map[p["post_id"]] = p["post_id"]
             for cm in d["comments"]:
                 pid = id_map.get(cm["post_id"])

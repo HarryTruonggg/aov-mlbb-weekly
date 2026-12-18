@@ -12,7 +12,7 @@ Sources
 
 Env: GOOGLE_SERVICE_ACCOUNT_JSON, YT_API_KEY, APIFY_TOKEN (secrets), SHEET_ID, optional WEEK=YYYY-MM-DD (a Monday).
 """
-import json, os, sys, statistics, datetime as dt, traceback
+import json, os, re, sys, statistics, datetime as dt, traceback
 import requests
 
 VN = dt.timezone(dt.timedelta(hours=7))
@@ -301,6 +301,16 @@ def tab(book, name, cols):
     return ws
 
 
+def url_key(url):
+    return re.sub(r"^https?://(www\.|m\.)?", "", (url or "").lower()).split("?")[0].rstrip("/")
+
+
+def sig(platform, published_date, caption):
+    """Same post seen by two tools with different ids: platform + date + first words of the caption."""
+    words = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (caption or "").lower())).strip()[:60]
+    return f"{platform}|{published_date}|{words}"
+
+
 def main():
     week_monday = report_week(override=os.environ.get("WEEK") or None)
     week = week_monday.isoformat()
@@ -312,15 +322,27 @@ def main():
     ws_posts, ws_comments, ws_log = tab(book, "raw_posts", RAW_COLS), tab(book, "raw_comments", COMMENT_COLS), tab(book, "crawl_log", LOG_COLS)
     all_posts = ws_posts.get_all_values()[1:]
     existing = {(r[2], r[3]) for r in all_posts if len(r) > 3}
+    seen_urls = {url_key(r[4]) for r in all_posts if len(r) > 4 and r[4]}
+    seen_sigs = {sig(r[2], r[5], r[9]) for r in all_posts if len(r) > 9 and r[9]}
+    is_new = lambda r: ((r["platform"], r["post_id"]) not in existing and url_key(r["url"]) not in seen_urls
+                        and (not r.get("caption") or sig(r["platform"], r["published_date"], r["caption"]) not in seen_sigs))
+    # brand + platform pairs already imported from the user's crawler export for this week: skip them (saves Apify credit)
+    covered = {(r[2], r[3]) for r in ws_log.get_all_values()[1:]
+               if len(r) > 6 and r[1] == week and r[5] == "ok" and r[6].startswith("export ")}
     log, new_rows, new_comments = [], [], []
 
     for brand, ch in CHANNELS.items():
+        for platform in ("YouTube", "TikTok", "Facebook"):
+            if (brand, platform) in covered:
+                log.append([now_iso, week, brand, platform, 0, "ok", "covered by export, crawler skipped"])
         for platform, fn in (("YouTube", lambda: crawl_youtube(brand, ch["youtube"], key, start, end, now_iso)),
                              ("TikTok", lambda: crawl_tiktok(brand, ch["tiktok"], start, end, now_iso))):
+            if (brand, platform) in covered:
+                continue
             try:
                 if platform == "YouTube" and not key:
                     raise RuntimeError("YT_API_KEY is not set")
-                rows = [r for r in fn() if (platform, r["post_id"]) not in existing]
+                rows = [r for r in fn() if is_new(r)]
                 for r in rows:
                     r["week"] = week
                 new_rows += rows
@@ -330,11 +352,13 @@ def main():
             except Exception as e:  # keep going: one source failing must not stop the others
                 traceback.print_exc()
                 log.append([now_iso, week, brand, platform, 0, "failed", str(e)[:300]])
+        if (brand, "Facebook") in covered:
+            continue
         try:
             if not apify:
                 raise RuntimeError("APIFY_TOKEN is not set")
             fb, complete = crawl_facebook(brand, ch["facebook"], apify, start, end, now_iso)
-            fb_new = [r for r in fb if ("Facebook", r["post_id"]) not in existing]
+            fb_new = [r for r in fb if is_new(r)]
             for r in fb_new:
                 r["week"] = week
             new_rows += fb_new
