@@ -174,6 +174,7 @@ FB_POSTS_LIMIT = 70          # newest posts read per page; a week is usually 35-
 FB_COMMENT_POSTS = 5         # per brand: posts with the most comments
 FB_COMMENTS_PER_POST = 50
 FB_LOW_SHARE = 0.8           # fewer posts than 80% of the usual week -> log "partial" so the AI step spot-checks
+OTHER_LOW_SHARE = 0.5        # TikTok / YouTube post counts swing more: warn below 50% of the usual week, or when nothing is read
 FB_USUAL_WEEKS = 4           # usual week = median of the last 4 weeks already in raw_posts
 
 
@@ -233,11 +234,11 @@ def crawl_facebook(brand, page_url, token, start, end, now_iso):
     return rows, complete
 
 
-def fb_usual_count(all_rows, brand, week):
-    """Median number of Facebook posts per week for this brand over the last weeks already in raw_posts."""
+def usual_count(all_rows, brand, week, platform="Facebook"):
+    """Median number of posts per week on one platform for this brand over the last weeks already in raw_posts."""
     counts = {}
     for r in all_rows:
-        if len(r) > 2 and r[1] == brand and r[2] == "Facebook":
+        if len(r) > 2 and r[1] == brand and r[2] == platform:
             w = r[0].lstrip("'")
             if w and w < week:
                 counts[w] = counts.get(w, 0) + 1
@@ -249,7 +250,7 @@ def fb_coverage_note(rows, brand, week, start, all_rows):
     """Apify's posts scraper can silently skip posts (seen with posts carrying Meta's "AI content" label).
     Compare the week's post count with the usual week and list days with no post read.
     Returns "" when the count looks normal, else a note for crawl_log."""
-    usual = fb_usual_count(all_rows, brand, week)
+    usual = usual_count(all_rows, brand, week)
     if not usual or len(rows) >= FB_LOW_SHARE * usual:
         return ""
     days = {r["published_date"] for r in rows}
@@ -257,6 +258,14 @@ def fb_coverage_note(rows, brand, week, start, all_rows):
     empty = [d for d in empty if d not in days]
     note = f"{len(rows)} posts read vs usual {usual:g}; spot-check the page for missing posts (e.g. Meta 'AI content' label)"
     return note + (f"; no posts read on {', '.join(empty)}" if empty else "")
+
+
+def low_count_note(n_read, brand, week, platform, all_rows):
+    """TikTok / YouTube: "" when the count looks normal, else a note. A low count is a data-quality question first, not a drop in activity."""
+    usual = usual_count(all_rows, brand, week, platform)
+    if not usual or (n_read and n_read >= OTHER_LOW_SHARE * usual):
+        return ""
+    return f"{n_read} posts read vs usual {usual:g}; check the channel for missing posts"
 
 
 def crawl_facebook_comments(rows, token, week, now_iso):
@@ -342,13 +351,15 @@ def main():
             try:
                 if platform == "YouTube" and not key:
                     raise RuntimeError("YT_API_KEY is not set")
-                rows = [r for r in fn() if is_new(r)]
+                found = fn()
+                rows = [r for r in found if is_new(r)]
                 for r in rows:
                     r["week"] = week
                 new_rows += rows
                 if platform == "YouTube" and rows:
                     new_comments += crawl_youtube_comments(rows, key, week, now_iso)
-                log.append([now_iso, week, brand, platform, len(rows), "ok", ""])
+                low = low_count_note(len(found), brand, week, platform, all_posts)
+                log.append([now_iso, week, brand, platform, len(rows), "partial" if low else "ok", low])
             except Exception as e:  # keep going: one source failing must not stop the others
                 traceback.print_exc()
                 log.append([now_iso, week, brand, platform, 0, "failed", str(e)[:300]])

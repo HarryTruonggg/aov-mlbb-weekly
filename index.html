@@ -40,7 +40,7 @@ a{color:var(--chart-2)}
 /* Mini runtime for the public page: reads the Google Sheet tabs as CSV and runs the dashboard's drawings. */
 (function () {
   const SHEET = '1c2rasPsUNVIbbAxM7sWIc0XJnJhbTVx2ezY7NOwgozA';
-  const SOURCES = {raw_posts: ['raw_posts', 101], ai_labels: ['ai_labels', 102], sentiment: ['ai_brand_sentiment', 90292909],
+  const SOURCES = {raw_posts: ['raw_posts', 101], ai_labels: ['ai_labels', 102], crawl_log: ['crawl_log', 484232524], sentiment: ['ai_brand_sentiment', 90292909],
     followers: ['raw_followers', 1217344883], followers_input: ['input_followers', 172105812], trends: ['ai_trends', 2095394612]};
   const st = {}; const loaders = {}; const calcs = {}; const draws = {}; let params = {}; let ver = 0; const memo = {};
   const css = (v) => `var(${v})`;
@@ -262,11 +262,13 @@ a{color:var(--chart-2)}
           <div class="wr-brand"><h2>AOV <span class="wr-note" style="font-family:var(--font-anthropic-sans)">Liên Quân Mobile</span></h2><span class="wr-pill" data-draw="bstatus" data-brand="AOV" data-source="sentiment" data-field="status" data-where="brand=AOV">—</span></div>
           <p class="wr-headline" data-draw="bheadline" data-brand="AOV" data-source="sentiment" data-field="headline" data-where="brand=AOV">—</p>
           <p class="wr-take" data-draw="btake" data-brand="AOV">—</p>
+          <p class="wr-note" data-draw="covnote" data-brand="AOV" data-source="coverage">—</p>
         </div>
         <div class="wr-card" data-brand="MLBB">
           <div class="wr-brand"><h2>MLBB <span class="wr-note" style="font-family:var(--font-anthropic-sans)">Mobile Legends: Bang Bang</span></h2><span class="wr-pill" data-draw="bstatus" data-brand="MLBB" data-source="sentiment" data-field="status" data-where="brand=MLBB">—</span></div>
           <p class="wr-headline" data-draw="bheadline" data-brand="MLBB" data-source="sentiment" data-field="headline" data-where="brand=MLBB">—</p>
           <p class="wr-take" data-draw="btake" data-brand="MLBB">—</p>
+          <p class="wr-note" data-draw="covnote" data-brand="MLBB" data-source="coverage">—</p>
         </div>
       </div>
 
@@ -410,7 +412,7 @@ a{color:var(--chart-2)}
           <li>Impressions and reach are not public on any platform. Video is measured by views (Facebook reels and videos, TikTok, YouTube); Facebook photos have no public views. Engagement = reactions/likes + comments + shares + saves.</li>
           <li>Formats: Photo (banners, carousels), Reels/Shorts (FB Reels, TikTok videos, YouTube Shorts), Video (YouTube long-form, FB video/live).</li>
           <li>Sentiment is the share of sampled comments, read on the most-discussed posts per brand and platform and classified positive / neutral / negative. Teasing jokes that carry a complaint count as negative.</li>
-          <li>Tags: DAU (free events, updates, balance), REV (skins, passes, draws, top-up), COM (UGC, memes, KOL, minigames), Esports, BETA (teasers of content not yet live). One tag per creative, by its main CTA.</li>
+          <li>Tags: DAU (free events, updates, balance), REV (skins, passes, draws, top-up), COM (UGC, memes, KOL, minigames), Esports, BETA (teasers of content not yet live). One tag per creative, by its main CTA. AI tags first; when a person corrects a tag in the sheet, the corrected one is used here.</li><li>Data check: shown under the takeaway when a crawl was incomplete in the selected or the compared weeks, so a drop is not mistaken for lost engagement.</li><li>Scope: social performance and comment mood of the official channels only. It does not measure DAU, returning players or revenue. A creative posted on several platforms counts as one post on each.</li>
           <li>Some AOV YouTube videos show 300K+ views with under 100 likes, which suggests paid promotion.</li>
           <li>Change compares the selected weeks with the same number of weeks just before them (one week = week over week). It shows N/A when those earlier weeks are not loaded; 23 – 29 Nov 2026 is the baseline week.</li><li>Brand mood and discussion themes come from the latest week in the selection.</li><li>Followers: public follower / subscriber counts of the official Facebook, TikTok and YouTube accounts, read on the Monday after each week (Social Blade history where available). Platforms round large counts (e.g. 3M, 26.2K), so small changes may not show. Facebook has no public history, so its change starts once two weekly snapshots exist; totals only add platforms that have both weeks. The MLBB Facebook page is a global page whose public count covers every region, so its VN count is typed by hand each week in the sheet tab input_followers; until it is filled the dashboard shows it as waiting for input. Instagram is left out (not significant).</li><li>Engagement rate = engagement in the selected weeks ÷ number of weeks ÷ followers, counting only platforms that have a follower count (so MLBB Facebook is left out until its VN count is typed in). Its change compares the same platforms in both periods.</li><li>Theme icons: ★ key focus of the week, ▲ positive, ▼ negative, ● mixed or neutral.</li><li>Hot topics: SNS = topics on the official AOV / MLBB channels only (one post with 100+ comments, or 300+ comments across the topic's posts; up to 3 per brand). ACGN = Animation, Comic, Game, Novel: news about MLBB / AOV or the MOBA and mobile-esports scene in Vietnam and SEA, with wider game news only when it indirectly affects these players (2+ Vietnamese gaming articles in the week or 10K+ social engagement). Entertainment and Social = listed in a national weekly "trending online" roundup such as VTV's "Nóng trên mạng tuần qua", or covered by 3+ national outlets. Each category lists 0 to 3 topics, only those that pass its bar. SNS sentiment comes from the comments read; other categories summarise the reaction reported in coverage. Researched by AI.</li><li>Data lives in a Google Sheet that gets new rows every week; this page reads it live.</li>
         </ul>
@@ -419,7 +421,7 @@ a{color:var(--chart-2)}
           <li>各平台均不公开曝光量与触达。视频按播放量计（Facebook Reels/视频、TikTok、YouTube）；Facebook 图片没有公开播放量。互动 = 点赞/表情 + 评论 + 分享 + 收藏。</li>
           <li>形式：图片（海报、轮播）、Reels/Shorts（FB Reels、TikTok 视频、YouTube Shorts）、视频（YouTube 长视频、FB 视频/直播）。</li>
           <li>情绪为抽样评论的占比：在各品牌各平台讨论最多的帖子中阅读评论，分为正面/中性/负面。带抱怨的调侃计为负面。</li>
-          <li>标签：DAU（免费活动、更新、平衡）、REV（皮肤、通行证、抽奖、充值）、COM（UGC、梗、KOL、小游戏）、Esports、BETA（未上线内容预告）。每个素材按主要 CTA 只标一个标签。</li>
+          <li>标签：DAU（免费活动、更新、平衡）、REV（皮肤、通行证、抽奖、充值）、COM（UGC、梗、KOL、小游戏）、Esports、BETA（未上线内容预告）。每个素材按主要 CTA 只标一个标签。标签先由 AI 标注；若有人在表格中修正，则以修正后的为准。</li><li>数据检查：所选周期或对比周期的抓取不完整时，会在要点下方提示，避免把数据缺失误读为互动下降。</li><li>范围：仅反映官方频道的社媒表现与评论情绪，不衡量 DAU、回流或收入。同一素材发布在多个平台时，每个平台各计一条。</li>
           <li>部分 AOV YouTube 视频播放 30 万+ 但点赞不足 100，疑似投放广告。</li>
           <li>变化对比所选周期与其之前同样长度的周期（选一周即为环比）。之前的周期未录入时显示 N/A；2026 年 11 月 23 – 29 日为基准周。</li><li>品牌情绪与讨论主题取所选周期中最新一周。</li><li>粉丝数：官方 Facebook、TikTok、YouTube 账号的公开粉丝/订阅数，于每周结束后的周一读取（有 Social Blade 历史时取其数据）。平台会对大数取整（如 3M、26.2K），小幅变化可能不显示。Facebook 无公开历史，需有两周快照后才显示变化；合计只计入两周都有数据的平台。MLBB Facebook 为全球主页，公开数包含所有地区，因此其越南粉丝数每周在表格 input_followers 标签页手动填写；未填写时显示待录入。Instagram 不纳入（量级不大）。</li><li>互动率 = 所选周期互动 ÷ 周数 ÷ 粉丝数，只计入有粉丝数的平台（MLBB Facebook 在录入越南粉丝数前不计入）。变化对比两期相同的平台。</li><li>主题图标：★ 本周重点，▲ 正面，▼ 负面，● 褒贬不一或中性。</li><li>热点话题：SNS = 仅限 AOV / MLBB 官方频道上的话题（单帖 100+ 评论，或该话题多帖合计 300+ 评论；每个品牌最多 3 个）。ACGN = 动画（Animation）、漫画（Comic）、游戏（Game）、小说（Novel）：与 MLBB / AOV 或越南及东南亚 MOBA、移动电竞相关的新闻，其他游戏新闻仅在间接影响这些玩家时纳入（当周 2 篇以上越南游戏媒体报道或社媒互动 1 万+）。娱乐与社会 = 入选全国性每周“网上热点”盘点（如 VTV《Nóng trên mạng tuần qua》）或当周 3 家以上全国媒体报道。每类 0–3 个，仅列达标话题。SNS 情绪来自已读评论；其他类别概括报道中的反应。由 AI 整理。</li><li>数据存放在每周追加的 Google 表格中，本页实时读取。</li>
         </ul>
@@ -457,6 +459,7 @@ dash.loader('ai_labels', {description: 'Reads the ai_labels tab (AI-written tags
 dash.loader('followers', {description: 'Reads the raw_followers tab (public follower counts per account and week): first row is the column names.', fn: wrSheetRows});
 dash.loader('trends', {description: 'Reads the ai_trends tab (AI-researched trending topics in Vietnam, 12 per week): first row is the column names.', fn: wrSheetRows});
 dash.loader('followers_input', {description: 'Reads the input_followers tab (follower counts typed by hand each week, e.g. VN followers of the global MLBB Facebook page): first row is the column names; empty counts stay empty.', fn: wrSheetRows});
+dash.loader('crawl_log', {description: 'Reads the crawl_log tab (one line per crawl run, brand and platform): first row is the column names.', fn: wrSheetRows});
 dash.loader('sentiment', {description: 'Reads the ai_brand_sentiment tab: first row is the column names.', fn: wrSheetRows});
 
 WR.addDays = (w, n) => d3.utcFormat('%Y-%m-%d')(new Date(Date.parse(w + 'T00:00:00Z') + n * 864e5));
@@ -475,16 +478,30 @@ WR.range = (weeks) => {
 
 dash.calc('posts', {
   title: 'Posts with labels',
-  description: 'Public numbers from raw_posts joined with AI tags, summaries and comment sentiment from ai_labels, on platform + post_id.',
+  description: 'Public numbers from raw_posts joined with AI tags, summaries and comment sentiment from ai_labels, on platform + post_id. A tag corrected by a person (tag_final) replaces the AI tag.',
   inputs: ['raw_posts', 'ai_labels'],
   fn: (raw, labels) => {
     const key = (r) => r.platform + '|' + r.post_id; const byKey = new Map(labels.map((l) => [key(l), l]));
     const pick = (l, k) => (l[k] === undefined || l[k] === '' ? null : l[k]);
     return raw.map((r) => { const l = byKey.get(key(r)) || {};
-      return {...r, date: r.published_date, labeled: !!byKey.get(key(r)), creative: l.creative || '', tag: l.tag || '',
+      return {...r, date: r.published_date, labeled: !!byKey.get(key(r)), creative: l.creative || '', tag: l.tag_final || l.tag || '', tag_ai: l.tag || '', focus_tag: l.focus_tag || '',
         heading: l.heading || r.caption || r.url, description: l.description || '', heading_zh: l.heading_zh || '', description_zh: l.description_zh || '',
         status: l.status || '', discussion: l.discussion || '', status_zh: l.status_zh || '', discussion_zh: l.discussion_zh || '',
         c_pos: pick(l, 'c_pos'), c_neu: pick(l, 'c_neu'), c_neg: pick(l, 'c_neg'), comments_read: pick(l, 'comments_read')}; });
+  }
+});
+dash.calc('coverage', {
+  title: 'Data coverage by brand, platform and week',
+  description: 'From crawl_log: the latest ok or partial line of each brand, platform and week; missing when every line failed or was skipped. Lists the posts loaded, too.',
+  inputs: ['crawl_log', 'posts'],
+  fn: (log, posts) => {
+    const out = new Map();
+    log.filter((r) => WR.plats.includes(r.platform) && r.week).forEach((r) => {
+      const w = String(r.week).replace(/^'/, ''), k = w + '|' + r.brand + '|' + r.platform, old = out.get(k);
+      const ok = r.status === 'ok' || r.status === 'partial';
+      if (!old || ok) out.set(k, {week: w, brand: r.brand, platform: r.platform, status: ok ? r.status : 'missing', message: r.message || '', posts: posts.filter((p) => p.week === w && p.brand === r.brand && p.platform === r.platform).length});
+    });
+    return [...out.values()].map((r) => r.status === 'missing' && r.posts ? {...r, status: 'partial'} : r);
   }
 });
 dash.calc('weeks', {
@@ -614,7 +631,7 @@ dash.calc('trend', {
 
 <script>
 WR.metric = 'engagement';
-const WR_DRAWS = ['wkfrom','wkto','cmpnote','sentnote','trend','weeklabel','bstatus','btake','kpi','wow','fmtlegend','volchart','sentlegend','donut','sentbars','themes','tagchart','alltable','bheadline','fblock','fnote','negcmp','trendstable','trendnote'];
+const WR_DRAWS = ['covnote','wkfrom','wkto','cmpnote','sentnote','trend','weeklabel','bstatus','btake','kpi','wow','fmtlegend','volchart','sentlegend','donut','sentbars','themes','tagchart','alltable','bheadline','fblock','fnote','negcmp','trendstable','trendnote'];
 document.querySelectorAll('button[data-lang]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const lang = btn.getAttribute('data-lang'); WR.lang = lang;
@@ -767,6 +784,16 @@ dash.draw('btake', (el) => {
   el.replaceChildren(...(WR.lang === 'zh'
     ? [t('本周 '), mk(String(r.posts), 'kpi', 'posts', 'brand=' + b), t(' 条帖子，总互动 '), mk(WR.fmt(r.engagement), 'kpi', 'engagement', 'brand=' + b), t('。表现最佳：「' + WR.L(top, 'heading') + '」（' + top.platform + '，' + WR.fmt(top.engagement) + ' 互动）。抽样评论中负面占 '), mk(neg, 'sentmix', 'neg_share', 'brand=' + b + '&platform=All'), t('。')]
     : [mk(String(r.posts), 'kpi', 'posts', 'brand=' + b), t(' posts, '), mk(WR.fmt(r.engagement), 'kpi', 'engagement', 'brand=' + b), t(' engagement. Best performer: "' + WR.L(top, 'heading') + '" (' + top.platform + ', ' + WR.fmt(top.engagement) + ' engagement). Negative comments: '), mk(neg, 'sentmix', 'neg_share', 'brand=' + b + '&platform=All'), t(' of those sampled.')]));
+});
+
+// Data check: says when a crawl was incomplete in the selected weeks or in the weeks they are compared with.
+dash.draw('covnote', (el) => {
+  const c = wrRows('coverage'), p = wrRows('posts'); if (!c || !p) { el.textContent = ''; return; }
+  const R = WR.range(WR.weeksOf(p)), b = el.getAttribute('data-brand');
+  const bad = c.filter((r) => r.brand === b && r.status !== 'ok' && (R.inSel(r.week) || R.inPrev(r.week)));
+  if (!bad.length) { el.textContent = ''; return; }
+  const item = (r) => r.platform + WR.T(', week of ', '，') + wrWk(r.week) + WR.T(r.status === 'missing' ? ' (not read)' : ` (${r.posts} posts, may be incomplete)`, r.status === 'missing' ? ' 当周（未读取）' : ` 当周（${r.posts} 条，可能不完整）`);
+  el.textContent = WR.T('Data check: ', '数据检查：') + bad.map(item).join('; ') + WR.T('. Read the change with care: part of it may be missing data.', '。请谨慎解读变化：部分可能来自数据缺失。');
 });
 
 dash.draw('kpi', (el) => {
